@@ -1102,9 +1102,61 @@ def t_max_width(env):
             best = w
             break
         msg += ' %d: wrong pixels %s;' % (w, got)
+    # the writeback block has its own line width limit, below what the
+    # display path can scan out
+    path, pmsg = path_width(d, (12288, 10240, 8192, 7680, 5760, 5120, 4096, 3840, 2560, 1920))
     return ('pass' if best else 'fail',
             'widest frame composed and verified in writeback: %d px (mode_config max_width %d);%s'
-            % (best, d.card.max_w, msg), {'width': best, 'max_width': d.card.max_w})
+            ' display path, atomic test only: %s'
+            % (best, d.card.max_w, msg, pmsg),
+            {'width': best, 'max_width': d.card.max_w, 'path_width': path})
+
+
+def path_width(d, widths):
+    """Widest w x 480 mode with a full width layer that each display
+    connector other than writeback accepts in a TEST_ONLY commit (the
+    atomic check of the CRTC, planes, encoder and bridge; nothing is
+    shown, so no sink is needed). Returns (widest over the connectors or
+    None, text)."""
+    card, out, best = d.card, [], None
+    for k in d.conns:
+        if d.wb and k['id'] == d.wb['id']:
+            continue
+        crtcs = card.possible_crtcs(k)
+        cand = d.planes_for(crtcs[0]) if crtcs else []
+        if not cand:
+            out.append('%s: no CRTC or plane' % k['name'])
+            continue
+        crtc, p = crtcs[0], cand[0]
+        kp = d.conn_props[k['id']]
+        got, why = 0, ''
+        for w in widths:
+            if w > card.max_w:
+                continue
+            try:
+                fb = fb_solid(card, w, 480, WHITE)
+            except kms.DrmError as e:
+                why = '%d: buffer %s' % (w, e)
+                continue
+            mblob = card.create_blob(kms.Mode.make(w, 480, 30).raw)
+            req = {crtc: crtc_req(d, crtc, mblob), k['id']: {kp['CRTC_ID'][0]: crtc},
+                   p['id']: plane_req(p, crtc, Layer(fb[0], w, 480, (0, 0, w, 480)), card)}
+            for o in d.conns:
+                op = card.props(o['id'], kms.OBJ_CONNECTOR)
+                if o['id'] != k['id'] and op.get('CRTC_ID', (0, 0))[1] == crtc:
+                    req[o['id']] = {op['CRTC_ID'][0]: 0}
+            try:
+                card.atomic(req, kms.ALLOW_MODESET | kms.TEST_ONLY)
+                got = w
+            except kms.DrmError as e:
+                why = '%d refused (%s)' % (w, e)
+            card.destroy_blob(mblob)
+            free(card, fb)
+            if got:
+                break
+        out.append('%s %d px%s' % (k['name'], got, ', ' + why if why else ''))
+        best = max(best or 0, got)
+    return best, '; '.join(out) or 'no display connector'
 
 
 def dri_debugfs(card):
@@ -1452,6 +1504,75 @@ def t_crtc_lut(env, prop='GAMMA_LUT', ctm=None, want=None, uncovered=None):
         return ('partial', '%s accepted on the writeback CRTC but the capture at the writeback '
                 'output is unchanged %s; the effect needs a sink capture to observe' % (prop, got))
     return 'fail', '%s gave %s, expected ~%s' % (prop, got, want)
+
+
+# Picture adjustment as KMS expresses it: hue, saturation and intensity
+# are 3x3 matrices (CTM), contrast is a curve around mid grey (GAMMA_LUT).
+# Hue turns 60 degrees about the grey axis and is asymmetric, so a
+# transposed matrix (-60) or a dropped sign shows.
+PICTURE_CTM = (
+    ('hue +60', (2 / 3, -1 / 3, 2 / 3, 2 / 3, 2 / 3, -1 / 3, -1 / 3, 2 / 3, 2 / 3)),
+    ('saturation 0', (0.2126, 0.7152, 0.0722) * 3),
+    ('intensity 0.5', (0.5, 0, 0, 0, 0.5, 0, 0, 0, 0.5)),
+)
+CONTRAST = 1.5
+
+
+def ctm_apply(m, rgb):
+    return tuple(max(0, min(255, round(sum(m[3 * i + j] * rgb[j] for j in range(3)))))
+                 for i in range(3))
+
+
+def lut_apply(lut, rgb):
+    """rgb through a LUT of n values in 0..1 at evenly spaced inputs,
+    interpolated as the KMS uAPI defines it."""
+    n, out = len(lut), []
+    for c in rgb:
+        x = c / 255 * (n - 1)
+        i = min(int(x), n - 2)
+        out.append(round((lut[i] + (lut[i + 1] - lut[i]) * (x - i)) * 255))
+    return tuple(out)
+
+
+@wbtest('display.picture')
+def t_picture(env):
+    """Picture adjustment on the CRTC output: hue, saturation and
+    intensity through CTM, contrast through GAMMA_LUT, each verified in
+    writeback"""
+    d = K(env)
+    crtc = d.wb_crtc()
+    cp = d.crtc_props[crtc]
+    src = (200, 100, 50)
+    steps = []
+    if 'CTM' in cp:
+        steps += [(n, 'CTM', ctm_blob(d.card, m), ctm_apply(m, src)) for n, m in PICTURE_CTM]
+    n = cp['GAMMA_LUT_SIZE'][1] if 'GAMMA_LUT' in cp and 'GAMMA_LUT_SIZE' in cp else 0
+    if n >= 2:
+        lut = [max(0.0, min(1.0, (i / (n - 1) - 0.5) * CONTRAST + 0.5)) for i in range(n)]
+        ent = b''.join(struct.pack('<HHHH', v, v, v, 0) for v in
+                       (round(x * 0xffff) for x in lut))
+        steps.append(('contrast %g' % CONTRAST, 'GAMMA_LUT', d.card.create_blob(ent),
+                      lut_apply(lut, src)))
+    ok, bad = [], []
+    for name, prop, blob, want in steps:
+        fb = fb_solid(d.card, WB_W, WB_H, src)
+        cap, err = compose(d, [Layer(fb[0], WB_W, WB_H, (0, 0, WB_W, WB_H))],
+                           crtc_extra={prop: blob})
+        d.card.destroy_blob(blob)
+        free(d.card, fb)
+        if err:
+            bad.append('%s (%s): %s' % (name, prop, err))
+            continue
+        got = px(cap, 100, 100)
+        d.card.free_dumb(cap)
+        line = '%s (%s) %s -> %s, expected ~%s' % (name, prop, src, got, want)
+        (ok if near(got, want, 12) else bad).append(line)
+    lack = [p for p, have_ in (('CTM', 'CTM' in cp), ('GAMMA_LUT', n >= 2)) if not have_]
+    if lack:
+        bad.append('CRTC %d has no usable %s' % (crtc, ' or '.join(lack)))
+    return ('fail' if bad else 'pass',
+            '; '.join(ok + (['failed: ' + '; '.join(bad)] if bad else [])),
+            {'verified': [l.split(' (')[0] for l in ok]})
 
 
 @test('display.property')

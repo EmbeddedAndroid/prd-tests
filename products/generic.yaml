@@ -200,6 +200,9 @@ requirements:
     title: "HDMI 2.1 optional features"
     test: display.connector_property
     args: {connector: HDMI-A, feature: HDMI 2.1 optional features, names: [vrr_capable, content type, HDR_OUTPUT_METADATA]}
+  GDS-053:
+    title: "Picture adjustment: hue, saturation, intensity (CTM) and contrast (GAMMA_LUT)"
+    test: display.picture
   GAU-001:
     title: "Sound card with playback and capture"
     test: audio.cards
