@@ -63,6 +63,16 @@ camx:
         height: 1080
         jpeg: snapshot_*.jpg
         yuv: preview_*.yuv
+      # preview with one snapshot, held for a minute (camx.client_kill
+      # kills it while it streams)
+      stream:
+        file: |
+          A:id=0,psize=1920x1080,pformat=yuv420,ssize=1920x1080,sformat=jpeg
+          W:4
+          s:1
+          W:60
+          D
+          Q
       # 3840x2160 video: the graph where the OFE reads the TFE full
       # output as Bayer UBWC
       video-4k:

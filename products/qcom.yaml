@@ -575,6 +575,10 @@ requirements:
   QCA-071:
     title: "CamX ISP preview colour balance (no colour cast)"
     test: camx.color
+  QCA-072:
+    title: "CamX recovery after a killed streaming client"
+    test: camx.client_kill
+    args: {runs: 10}
   QPL-001:
     title: "Remote processors running"
     test: platform.remoteproc

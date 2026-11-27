@@ -512,6 +512,7 @@ def check_camx_client():
     bad += check_camx_sensors(cx, td)
     bad += check_camx_isp(cx, td)
     bad += check_camx_power(cx, td)
+    bad += check_camx_client_kill(cx, td)
     tr0 = cx.Trace
     cx.Trace = FakeTrace
     try:
@@ -809,6 +810,50 @@ KLOG_AUTH = ('''CAM_INFO: CAM-ICP: __load_firmware: 100: [sec-PIL] Loaded MBN fi
 CAM_INFO: CAM-ICP: cam_icp_mgr_hw_open: 200: [icpa] FW download done successfully
 CAM_ERR: CAM-ICP: cam_icp_v2_boot: 300: auth and reset failed rc=-5
 ''')
+
+
+def check_camx_client_kill(cx, td):
+    """A streaming client killed with SIGKILL, then a snapshot: passes when
+    every snapshot is clean, fails when the stream exits before the kill,
+    a snapshot after a kill is bad, or the domain stays on."""
+    bad = []
+    gs0, tr0 = cx.gdsc_state, cx.Trace
+    cwd = os.path.join(td, 'kill-out')
+    os.makedirs(cwd, exist_ok=True)
+    flag = os.path.join(td, 'kill-flag')
+    body = ('grep -q W:60 "$1" && {{ [ -e {f}.early ] && exit 3; touch stream.yuv; exec sleep 30; }}\n'
+            '[ -e {f}.nojpeg ] && exit 0\n'
+            'cp {j} snapshot_w[64]_h[48]_id[0]_x.jpg\n').format(f=flag, j=os.path.join(td, 'good.jpg'))
+    cmd = fake_client(td, body, 'kill.sh')
+    b = {'modules': {'camx': True}, 'camx': {'icps': ['icpa'], 'gdsc': 'cam_top_gdsc', 'gdsc_off_s': 0,
+                                             'client': {'cmd': cmd, 'cwd': cwd, 'commands': {
+                                                 'snapshot': {'file': 'Q', 'width': 64, 'height': 48},
+                                                 'stream': {'file': 'W:60'}}}}}
+    cx.Trace = FakeTrace
+    try:
+        for mark, states, want, word in (
+                (None, ['on', 'off'] * 2, 'pass', '2 of 2 snapshots'),
+                ('early', ['off'] * 2, 'fail', 'exited with 3 before the kill'),
+                ('nojpeg', ['on', 'off'] * 2, 'fail', 'run 1 of 2: no JPEG'),
+                (None, ['on', 'on'], 'fail', 'still on 0 s after the kill'),
+                (None, ['off'], 'fail', 'off at the kill: the client was not streaming'),
+                (None, [None] * 4, 'partial', 'is not in')):
+            for m in ('early', 'nojpeg'):
+                if os.path.exists(flag + '.' + m):
+                    os.unlink(flag + '.' + m)
+            if mark:
+                open(flag + '.' + mark, 'w').close()
+            st = list(states)
+            cx.gdsc_state = lambda env: st.pop(0) if st else 'off'
+            FakeTrace.log = [FW_GOOD] * 2
+            got, why, meas = core.Runner(core.Env(b), td).call('camx.client_kill', {'runs': 2, 'after': 0.5})
+            if got != want or word not in why:
+                bad.append('camx.client_kill %s %s: got %s %s, want %s' % (mark, states, got, why[:160], want))
+            if os.listdir(cwd):
+                bad.append('camx.client_kill %s left %s' % (mark, os.listdir(cwd)))
+    finally:
+        cx.gdsc_state, cx.Trace = gs0, tr0
+    return bad
 
 
 def check_camx_power(cx, td):

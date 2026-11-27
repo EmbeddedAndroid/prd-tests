@@ -542,24 +542,34 @@ class Run:
                     pass
 
 
-def run_client(env, name, trace=True):
-    """Run the client on command file commands.<name> from cwd, in a
-    session of its own: on timeout the whole group gets SIGTERM, then
-    SIGKILL. Its files are those in cwd modified since the start (one
-    second earlier, for file systems with coarse timestamps)."""
+def spawn(env, name):
+    """Start the client on command file commands.<name> from cwd in a
+    session of its own; (process, command file, cwd, start time)."""
     c, cmd = client(env), command_cfg(env, name)
     cwd = c.get('cwd') or tempfile.gettempdir()
     os.makedirs(cwd, exist_ok=True)
     fd, path = tempfile.mkstemp(prefix='prd-camx-', suffix='.txt')
     with os.fdopen(fd, 'w') as f:
         f.write(cmd['file'].strip() + '\n')
+    penv = dict(os.environ, **{k: str(v) for k, v in (c.get('env') or {}).items()})
+    t0 = time.time()
+    p = subprocess.Popen(c['cmd'].format(cmdfile=shlex.quote(path)), shell=True, cwd=cwd, env=penv,
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+    return p, path, cwd, t0
+
+
+def run_client(env, name, trace=True):
+    """Run the client on command file commands.<name> from cwd, in a
+    session of its own: on timeout the whole group gets SIGTERM, then
+    SIGKILL. Its files are those in cwd modified since the start (one
+    second earlier, for file systems with coarse timestamps)."""
+    c = client(env)
+    command_cfg(env, name)
     tr = Trace(env) if trace else None
     traced = tr.start() if tr else []
     limit = int(c.get('timeout', 120))
-    penv = dict(os.environ, **{k: str(v) for k, v in (c.get('env') or {}).items()})
-    t0, hung = time.time(), False
-    p = subprocess.Popen(c['cmd'].format(cmdfile=shlex.quote(path)), shell=True, cwd=cwd, env=penv,
-                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+    p, path, cwd, t0 = spawn(env, name)
+    hung = False
     try:
         try:
             out = p.communicate(timeout=limit)[0]
@@ -1231,6 +1241,79 @@ def t_power(env, runs=3, command='snapshot', boot=False):
         return 'partial', 'the camera was already opened in this boot (ICP firmware download in the kernel ' \
             'log); run this requirement first after a reboot to measure it'
     return cycles(env, command, int(runs))
+
+
+def kill_client(env, name, after):
+    """Start commands.<name>, SIGKILL its process group after `after`
+    seconds and remove what it wrote; (problem or None, note or None):
+    a problem when it was no longer running or the camera power domain
+    was off at the kill (nothing streaming), a note when that state
+    could not be read."""
+    p, path, cwd, t0 = spawn(env, name)
+    try:
+        try:
+            out = p.communicate(timeout=after)[0]
+            return 'the client exited with %d before the kill at %.0f s: %s' % (
+                p.returncode, after, tail((out or b'').decode('utf-8', 'replace'))), None
+        except subprocess.TimeoutExpired:
+            st = gdsc_state(env)
+            os.killpg(p.pid, signal.SIGKILL)
+            p.wait()
+            if st == 'off':
+                return '%s off at the kill: the client was not streaming' % env.cfg('camx', 'gdsc'), None
+            if st is None:
+                return None, 'the power state of camx.gdsc %s at the kill is not in %s' % (
+                    env.cfg('camx', 'gdsc', default='(not set)'), GENPD)
+            return None, None
+    finally:
+        if p.poll() is None:
+            os.killpg(p.pid, signal.SIGKILL)
+            p.wait()
+        os.unlink(path)
+        for f in os.listdir(cwd):
+            f = os.path.join(cwd, f)
+            if os.path.isfile(f) and os.path.getmtime(f) >= t0 - 1:
+                os.unlink(f)
+
+
+@test('camx.client_kill')
+def t_client_kill(env, runs=10, stream='stream', command='snapshot', after=10):
+    """CamX recovery from a killed client: a streaming client gets SIGKILL, then a snapshot through the ICP pipeline is clean, runs times
+
+    The camera power domain must go off after each kill (the driver tore
+    the session down) before the snapshot starts."""
+    need(env, 'CamX killed client recovery')
+    client(env)
+    command_cfg(env, stream)
+    command_cfg(env, command)
+    runs = int(runs)
+    prob, meas, unread = [], {'runs': runs, 'clean': 0}, []
+    for i in range(runs):
+        p, note = kill_client(env, stream, float(after))
+        if note:
+            unread.append(note)
+        if not p:
+            st, waited = wait_gdsc_off(env)
+            if st == 'on':
+                p = '%s still on %.0f s after the kill' % (env.cfg('camx', 'gdsc'), waited)
+            elif st is None:
+                unread.append('the power state of camx.gdsc %s is not in %s' % (
+                    env.cfg('camx', 'gdsc', default='(not set)'), GENPD))
+        if not p:
+            pp, m, notes, _ = isp(env, command, ('jpeg',))
+            unread += notes
+            meas.update(m)
+            p = '; '.join(pp)
+        if p:
+            prob.append('run %d of %d: %s' % (i + 1, runs, p))
+            break
+        meas['clean'] += 1
+    what = '%d of %d snapshots after a SIGKILL of a streaming client clean' % (meas['clean'], runs)
+    if prob:
+        return 'fail', '%s: %s' % (what, '; '.join(prob)), meas
+    if unread:
+        return 'partial', '%s; %s' % (what, '; '.join(sorted(set(unread)))), meas
+    return 'pass', what, meas
 
 
 @test('camx.first_frame')
