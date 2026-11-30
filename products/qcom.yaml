@@ -87,6 +87,10 @@ requirements:
     title: "Maximum frame width on one overlay pipe"
     test: display.pipe_width
     args: {rect: 'sspp\[\d+\]=(\S+)', kinds: {VIG: '^sspp_[0-7]$', DMA: '^sspp_(?:[89]|1[0-5])$'}, clock: debug/core_perf/max_core_clk_rate}
+  QDS-020:
+    title: "Custom blend layers (solid fill and noise stages)"
+    test: platform.no_interface
+    args: {feature: Custom blend layers, interface: KMS has no solid fill or noise plane source; the display engine solid fill stage is used only inside the driver}
   QAU-001:
     title: "Compress offload (MP3)"
     test: audio.compress_codec
