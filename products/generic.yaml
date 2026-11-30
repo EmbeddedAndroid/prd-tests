@@ -206,6 +206,10 @@ requirements:
   GDS-054:
     title: "YUV layers on one CRTC"
     test: display.yuv_layers
+  GDS-055:
+    title: "CTA-861 timings on HDMI pass the atomic check"
+    test: display.timings
+    args: {connector: HDMI-A, vics: [1, 4, 16, 63, 95, 97, 102], over: 118}
   GAU-001:
     title: "Sound card with playback and capture"
     test: audio.cards

@@ -559,6 +559,83 @@ def t_modes(env, connector='primary'):
              'height': best.vdisplay if best else 0, 'refresh': best.vrefresh if best else 0})
 
 
+# CTA-861 timings: VIC: (clock kHz, h, hss, hse, ht, v, vss, vse, vt, Hz, +sync)
+CTA = {1: (25175, 640, 656, 752, 800, 480, 490, 492, 525, 60, False),
+       4: (74250, 1280, 1390, 1430, 1650, 720, 725, 730, 750, 60, True),
+       16: (148500, 1920, 2008, 2052, 2200, 1080, 1084, 1089, 1125, 60, True),
+       63: (297000, 1920, 2008, 2052, 2200, 1080, 1084, 1089, 1125, 120, True),
+       95: (297000, 3840, 4016, 4104, 4400, 2160, 2168, 2178, 2250, 30, True),
+       97: (594000, 3840, 4016, 4104, 4400, 2160, 2168, 2178, 2250, 60, True),
+       102: (594000, 4096, 4184, 4272, 4400, 2160, 2168, 2178, 2250, 60, True),
+       118: (1188000, 3840, 4016, 4104, 4400, 2160, 2168, 2178, 2250, 120, True)}
+
+
+def cta_mode(vic):
+    clk, h, hs, he, ht, v, vs, ve, vt, hz, pos = CTA[vic]
+    raw = struct.pack(kms.MODE_FMT, clk, h, hs, he, ht, 0, v, vs, ve, vt, 0, hz,
+                      0x5 if pos else 0xa, 0, ('%dx%d' % (h, v)).encode())
+    return kms.Mode(raw)
+
+
+def check_mode(d, k, mode):
+    """TEST_ONLY commit of mode on connector k with a full screen layer:
+    the atomic check of the CRTC, planes, encoder and bridge chain, no
+    sink needed. Returns None or the refusal."""
+    c = d.card
+    crtc = c.possible_crtcs(k)[0]
+    p = d.planes_for(crtc)[0]
+    kp = d.conn_props[k['id']]
+    fb = fb_solid(c, mode.hdisplay, mode.vdisplay, WHITE)
+    mb = c.create_blob(mode.raw)
+    req = {crtc: crtc_req(d, crtc, mb), k['id']: {kp['CRTC_ID'][0]: crtc},
+           p['id']: plane_req(p, crtc, Layer(fb[0], mode.hdisplay, mode.vdisplay,
+                                             (0, 0, mode.hdisplay, mode.vdisplay)), c)}
+    for o in d.conns:
+        op = c.props(o['id'], kms.OBJ_CONNECTOR)
+        if o['id'] != k['id'] and op.get('CRTC_ID', (0, 0))[1] == crtc:
+            req[o['id']] = {op['CRTC_ID'][0]: 0}
+    try:
+        c.atomic(req, kms.ALLOW_MODESET | kms.TEST_ONLY)
+        err = None
+    except kms.DrmError as e:
+        err = str(e)
+    c.destroy_blob(mb)
+    free(c, fb)
+    return err
+
+
+@test('display.timings')
+def t_timings(env, connector, vics, over):
+    """Video format timings: CTA-861 modes (vics) on a connector pass the
+    atomic check in a TEST_ONLY commit, which needs no sink. Negative: a
+    mode beyond the link (over, a VIC) must be refused. A sink is what
+    proves the timing on the wire, so a clean run is partial."""
+    d = K(env)
+    k = d.need_type(connector)[0]
+    if not d.card.possible_crtcs(k):
+        return 'fail', '%s has no CRTC' % k['name']
+    res, ok_l = [], []
+    for v in vics:
+        m = cta_mode(v)
+        err = check_mode(d, k, m)
+        res.append('VIC %d %s %s' % (v, m, 'ok' if not err else 'refused (%s)' % err))
+        if not err:
+            ok_l.append(m)
+    m = cta_mode(over)
+    nerr = check_mode(d, k, m)
+    neg = 'VIC %d %s %s' % (over, m, 'refused (%s)' % nerr if nerr else 'ACCEPTED')
+    top = max(ok_l, key=lambda m: m.clock) if ok_l else None
+    msg = '%s %s: %s; negative: %s; highest accepted %s' % (
+        k['name'], 'connected' if k['connected'] else 'disconnected (no sink)', '; '.join(res),
+        neg, top or 'none')
+    meas = {'max_clock_khz': top.clock if top else 0, 'accepted': len(ok_l)}
+    if not nerr:
+        return 'fail', msg + '; FAILED: a mode beyond the link was accepted', meas
+    if not ok_l:
+        return 'fail', msg + '; FAILED: no CTA-861 mode accepted', meas
+    return 'partial', msg + '; atomic check only, the timing on the wire needs a sink', meas
+
+
 def edid_blocks(raw):
     return [raw[i:i + 128] for i in range(0, len(raw), 128)]
 
@@ -1182,31 +1259,19 @@ def path_width(d, widths):
         if not cand:
             out.append('%s: no CRTC or plane' % k['name'])
             continue
-        crtc, p = crtcs[0], cand[0]
-        kp = d.conn_props[k['id']]
         got, why = 0, ''
         for w in widths:
             if w > card.max_w:
                 continue
             try:
-                fb = fb_solid(card, w, 480, WHITE)
+                err = check_mode(d, k, kms.Mode.make(w, 480, 30))
             except kms.DrmError as e:
                 why = '%d: buffer %s' % (w, e)
                 continue
-            mblob = card.create_blob(kms.Mode.make(w, 480, 30).raw)
-            req = {crtc: crtc_req(d, crtc, mblob), k['id']: {kp['CRTC_ID'][0]: crtc},
-                   p['id']: plane_req(p, crtc, Layer(fb[0], w, 480, (0, 0, w, 480)), card)}
-            for o in d.conns:
-                op = card.props(o['id'], kms.OBJ_CONNECTOR)
-                if o['id'] != k['id'] and op.get('CRTC_ID', (0, 0))[1] == crtc:
-                    req[o['id']] = {op['CRTC_ID'][0]: 0}
-            try:
-                card.atomic(req, kms.ALLOW_MODESET | kms.TEST_ONLY)
+            if err:
+                why = '%d refused (%s)' % (w, err)
+            else:
                 got = w
-            except kms.DrmError as e:
-                why = '%d refused (%s)' % (w, e)
-            card.destroy_blob(mblob)
-            free(card, fb)
             if got:
                 break
         out.append('%s %d px%s' % (k['name'], got, ', ' + why if why else ''))
