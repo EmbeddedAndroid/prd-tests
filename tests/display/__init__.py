@@ -692,6 +692,61 @@ def t_layers(env):
             'capture; plane types %s' % (best, n, types), {'layers': best, 'planes': n})
 
 
+@wbtest('display.yuv_layers')
+def t_yuv_layers(env):
+    """YUV layers: the most NV12 sources of distinct luma one CRTC composes
+    at once, side by side, verified in the writeback capture. Negative:
+    one more NV12 layer than that must be refused by the atomic check,
+    not composed wrong."""
+    d = K(env)
+    d.need_wb()
+    c = d.card
+    pls = d.planes_for(d.wb_crtc())
+    yuv = [p for p in pls if NV12 in p['formats']]
+    if not yuv:
+        return 'fail', 'no plane on the writeback CRTC lists NV12 (%d planes)' % len(pls)
+
+    def run(k):
+        sw = WB_W // k & ~1
+        lumas = [40 + i * (180 // max(k - 1, 1)) for i in range(k)]
+        bufs = [fb_nv12(c, sw, WB_H, y, 128, 128) for y in lumas]
+        layers = [Layer(fb, sw, WB_H, (i * sw, 0, sw, WB_H),
+                        props={'zpos': i} if 'zpos' in yuv[i]['props'] else None)
+                  for i, (fb, _) in enumerate(bufs)]
+        cap, err = compose(d, layers, planes=yuv[:k])
+        free(c, *bufs)
+        if err:
+            return None, err
+        got = sample(cap, [(i * sw + sw // 2, WB_H // 2) for i in range(k)])
+        c.free_dumb(cap)
+        ok = all(max(g) - min(g) <= 8 for g in got) and \
+            all(got[i + 1][1] - got[i][1] > 4 for i in range(k - 1))
+        return ok, got
+
+    best, out, wrong = 0, [], []
+    for k in range(len(yuv), 0, -1):
+        ok, info = run(k)
+        if ok:
+            best = k
+            out.append('%d NV12 layers composed: luma %s' % (k, info))
+            break
+        if ok is None:
+            out.append('%d refused (%s)' % (k, info))
+        else:
+            wrong.append(k)
+            out.append('%d accepted but WRONG %s' % (k, info))
+    if not best:
+        return 'fail', 'no NV12 layer count composed: %s' % '; '.join(out)
+    if wrong:
+        return ('fail', '%d of %d NV12-capable planes; an accepted count composed wrong pixels: %s'
+                % (best, len(yuv), '; '.join(out)), {'yuv_layers': best})
+    neg = ('%d refused' % (best + 1) if best < len(yuv) else
+           'every NV12-capable plane composed, so no larger count exists to refuse')
+    return ('pass', '%d NV12 layers on one CRTC composed side by side (planes listing NV12: %d of '
+            '%d); %s; negative: %s' % (best, len(yuv), len(pls), '; '.join(out), neg),
+            {'yuv_layers': best, 'planes': len(pls)})
+
+
 @wbtest('display.crop')
 def t_crop(env):
     """Source cropping: a sub-rectangle of the buffer is scanned out"""

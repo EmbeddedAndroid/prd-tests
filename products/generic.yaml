@@ -203,6 +203,9 @@ requirements:
   GDS-053:
     title: "Picture adjustment: hue, saturation, intensity (CTM) and contrast (GAMMA_LUT)"
     test: display.picture
+  GDS-054:
+    title: "YUV layers on one CRTC"
+    test: display.yuv_layers
   GAU-001:
     title: "Sound card with playback and capture"
     test: audio.cards

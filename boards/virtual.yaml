@@ -91,6 +91,7 @@ known_fail:
   GDS-046: vkms connectors have no HDR_OUTPUT_METADATA property
   GDS-049: vkms in Linux 6.8 has no plane colour pipeline (COLOR_PIPELINE)
   GDS-053: vkms has no colour transform matrix
+  GDS-054: vkms in Linux 6.8 takes no YUV plane format
   GAU-017: alsabat's round trip asks snd-aloop for a period equal to its 16-frame buffer, which snd-aloop refuses
   GVI-015: the vicodec FWHT encoder has no frame skip mode control
   GVI-016: the vicodec FWHT encoder has no intra refresh period control
