@@ -1753,11 +1753,31 @@ def t_vrr(env):
 
 
 @test('display.clone_writeback')
-def t_clone_writeback(env, connector='primary'):
-    """Concurrent writeback: capture the frame of an active display"""
+def t_clone_writeback(env, connector='primary', force=False):
+    """Concurrent writeback: capture the frame of an active display.
+    force: with no sink, force the connector on through its sysfs status
+    (the DRM core then offers the no-EDID modes), so the display engine
+    path runs with nothing on the wire. Negative: a capture buffer
+    narrower than the mode must be refused."""
     d = K(env)
     d.need_wb()
     ks = d.need_type(connector)
+    if force and not any(k['connected'] for k in ks):
+        st = '/sys/class/drm/%s-%s/status' % (os.path.basename(d.card.path), ks[0]['name'])
+        try:
+            with open(st, 'w') as f:
+                f.write('on')
+            k = d.card.connector(ks[0]['id'])
+            if not k['connected'] or not k['modes']:
+                return 'fail', '%s forced on but reads %s with %d modes' % (
+                    k['name'], 'connected' if k['connected'] else 'disconnected', len(k['modes']))
+            d.conns = [k if o['id'] == k['id'] else o for o in d.conns]
+            r = t_clone_writeback(env, connector, False)
+            return (r[0], 'forced on, no sink: ' + r[1]) + tuple(r[2:])
+        finally:
+            with open(st, 'w') as f:
+                f.write('detect')
+            d.conns = [d.card.connector(o['id']) for o in d.conns]
     wbc = d.card.possible_crtcs(d.wb)
     shared = sorted(set(wbc) & set(c for k in ks for c in d.card.possible_crtcs(k)))
     if not shared:
@@ -1787,20 +1807,30 @@ def t_clone_writeback(env, connector='primary'):
                         'capture still holds the fill pattern' % (k['name'], mode.hdisplay, mode.vdisplay))
     if tries > 1:
         r = (r[0], r[1] + '; %d empty capture(s) retried' % (tries - 1)) + r[2:]
+    if r[0] == 'pass':
+        nerr = clone_once(d, k, crtc, mode, cap_w=mode.hdisplay // 2)
+        if nerr is None:
+            r = ('fail', r[1] + '; negative: FAILED: a %d px capture of a %d px mode was accepted'
+                 % (mode.hdisplay // 2, mode.hdisplay)) + r[2:]
+        else:
+            r = (r[0], r[1] + '; negative: a %d px capture of a %d px mode refused (%s)' % (
+                mode.hdisplay // 2, mode.hdisplay, nerr)) + r[2:]
     return r
 
 
-def clone_once(d, k, crtc, mode):
+def clone_once(d, k, crtc, mode, cap_w=None):
     """One commit lighting connector k and the writeback connector from
-    crtc; the result, or None when the capture was left empty."""
+    crtc; the result, or None when the capture was left empty. With
+    cap_w, a TEST_ONLY commit with a capture buffer that wide instead:
+    None when accepted, else the refusal."""
     w, h = mode.hdisplay, mode.vdisplay
     c = d.card
     cols = [RED, GREEN, BLUE, WHITE]
     fb = fb_quadrants(c, w, h, cols)
     mb = c.create_blob(mode.raw)
-    cap = c.dumb(w, h, 32)
+    cap = c.dumb(cap_w or w, h, 32)
     cap['map'][:] = b'\x5a' * cap['size']
-    capfb = c.addfb2(w, h, XR24, [cap['handle']], [cap['pitch']], [0])
+    capfb = c.addfb2(cap_w or w, h, XR24, [cap['handle']], [cap['pitch']], [0])
     pls = d.planes_for(crtc)
     pl = next((p for p in pls if p['type'] == 'Primary'), pls[0])
     cp, kp, wp = d.crtc_props[crtc], d.conn_props[k['id']], d.conn_props[d.wb['id']]
@@ -1820,6 +1850,17 @@ def clone_once(d, k, crtc, mode):
         if pc[1] == crtc and p['id'] != pl['id']:
             req[p['id']] = {p['props']['FB_ID'][0]: 0, pc[0]: 0}
     err, got = None, None
+    if cap_w:
+        del req[d.wb['id']][wp['WRITEBACK_OUT_FENCE_PTR'][0]]
+        try:
+            c.atomic(req, kms.ALLOW_MODESET | kms.TEST_ONLY)
+        except kms.DrmError as e:
+            err = str(e)
+        c.rmfb(capfb)
+        c.free_dumb(cap)
+        free(c, fb)
+        c.destroy_blob(mb)
+        return err
     try:
         c.atomic(req, kms.ALLOW_MODESET)
         st = kms.wait_fence(fence.value, 2.0)

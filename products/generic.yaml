@@ -210,6 +210,10 @@ requirements:
     title: "CTA-861 timings on HDMI pass the atomic check"
     test: display.timings
     args: {connector: HDMI-A, vics: [1, 4, 16, 63, 95, 97, 102], over: 118}
+  GDS-056:
+    title: "Writeback of an active HDMI display, connector forced on"
+    test: display.clone_writeback
+    args: {connector: HDMI-A, force: true}
   GAU-001:
     title: "Sound card with playback and capture"
     test: audio.cards
