@@ -50,7 +50,7 @@ requirements:
   QDS-010:
     title: "Destination scaler and sharpening"
     test: platform.no_interface
-    args: {feature: Destination scaler and sharpening, interface: KMS has no destination scaler or sharpening property}
+    args: {feature: Destination scaler and sharpening, interface: 'KMS has no destination scaler property; post-blend sharpening is the CRTC SHARPNESS_STRENGTH property, which the driver must attach'}
   QDS-011:
     title: "Display panel calibration"
     test: platform.no_interface
