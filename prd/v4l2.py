@@ -40,7 +40,11 @@ class Dev:
         self.path = path
         self.fd = os.open(path, os.O_RDWR | os.O_NONBLOCK | os.O_CLOEXEC)
         b = bytearray(104)
-        fcntl.ioctl(self.fd, QUERYCAP, b, True)
+        try:
+            fcntl.ioctl(self.fd, QUERYCAP, b, True)
+        except OSError:
+            os.close(self.fd)
+            raise
         drv, card, bus, ver, caps, dcaps = struct.unpack_from('<16s32s32sIII', b)
         self.driver = drv.split(b'\0')[0].decode()
         self.card = card.split(b'\0')[0].decode()

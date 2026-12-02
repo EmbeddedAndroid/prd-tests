@@ -219,6 +219,16 @@ def check_units():
 
         def formats(self, side):
             return [(n, fl, '') for n, fl in self.f[side]]
+    # a node that is not V4L2 (QUERYCAP fails) must not stay open: an fd
+    # left on the CamX cam-req-mgr node makes every later CamX open fail
+    fds = len(os.listdir('/proc/self/fd'))
+    try:
+        v4l2.Dev('/dev/null')
+        bad.append('v4l2.Dev accepted /dev/null')
+    except OSError:
+        pass
+    if len(os.listdir('/proc/self/fd')) != fds:
+        bad.append('v4l2.Dev leaks the fd of a node whose QUERYCAP fails')
     dec = FakeDev([('H264', 9), ('HEVC', 9), ('VP90', 9), ('AV01', 9)],
                   [('NV12', 0), ('Q08C', 1), ('P010', 0), ('Q10C', 1)])
     enc = FakeDev([('NV12', 0), ('Q08C', 1)], [('H264', 11), ('HEVC', 11)])
