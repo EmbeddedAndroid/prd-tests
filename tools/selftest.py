@@ -523,6 +523,7 @@ def check_camx_client():
     bad += check_camx_isp(cx, td)
     bad += check_camx_power(cx, td)
     bad += check_camx_client_kill(cx, td)
+    bad += check_camx_client_status(cx, td)
     tr0 = cx.Trace
     cx.Trace = FakeTrace
     try:
@@ -820,6 +821,71 @@ KLOG_AUTH = ('''CAM_INFO: CAM-ICP: __load_firmware: 100: [sec-PIL] Loaded MBN fi
 CAM_INFO: CAM-ICP: cam_icp_mgr_hw_open: 200: [icpa] FW download done successfully
 CAM_ERR: CAM-ICP: cam_icp_v2_boot: 300: auth and reset failed rc=-5
 ''')
+
+
+def check_camx_client_status(cx, td):
+    """The client run with the request manager node held: passes on a
+    non-zero exit without an image, naming the refused open, and a JPEG
+    once the node is free; fails on exit 0, an image, a crash or a node
+    it cannot hold; partial when the free run fails or the log does not
+    show the refused open; missing without the node."""
+    bad = []
+    old = cx.V4L_SYSFS, cx.DEV, cx.Trace
+    sysfs, dev, cwd = (os.path.join(td, d) for d in ('cs-sysfs', 'cs-dev', 'cs-out'))
+    for d in (os.path.join(sysfs, 'video0'), os.path.join(sysfs, 'video3'), dev, cwd):
+        os.makedirs(d, exist_ok=True)
+    open(os.path.join(sysfs, 'video0', 'name'), 'w').write('msm_vfe0\n')
+    open(os.path.join(dev, 'video3'), 'w').close()
+    cnt, flag = os.path.join(td, 'cs-count'), os.path.join(td, 'cs-mode')
+    body = ('n=$(cat {c} 2>/dev/null || echo 0); echo $((n + 1)) > {c}; m=$(cat {f})\n'
+            'if [ "$n" = 0 ]; then\n'
+            '  case $m in zero) exit 0 ;; img) cp {j} snapshot_w[64]_h[48]_id[0]_x.jpg; exit 0 ;;\n'
+            '    imgerr) cp {j} snapshot_w[64]_h[48]_id[0]_x.jpg; exit 1 ;; crash) kill -SEGV $$ ;;\n'
+            '    other) echo "no sensor"; exit 2 ;;\n'
+            '    perm) echo "CSLHwInternalDefaultOpen() Open failed for Device {d} with error reason Permission denied"; exit 2 ;;\n'
+            '    other1) echo "CSLHwInternalDefaultOpen() Open failed for Device {d}1 with error reason Operation already in progress"; exit 2 ;;\n'
+            '    m1) echo "CSLHwInternalDefaultOpen() Open failed for Device {d} with error reason Operation already in progress"; exit 255 ;; esac\n'
+            '  echo "CSLHwInternalDefaultOpen() Open failed for Device {d} with error reason Operation already in progress"\n'
+            '  exit 2\n'
+            'fi\n'
+            '[ "$m" = nofree ] && exit 0\n'
+            'cp {j} snapshot_w[64]_h[48]_id[0]_x.jpg\n').format(c=cnt, f=flag, j=os.path.join(td, 'good.jpg'), d=os.path.join(dev, 'video3'))
+    b = {'modules': {'camx': True}, 'camx': {'client': {'cmd': fake_client(td, body, 'status.sh'), 'cwd': cwd,
+                                                        'commands': {'snapshot': {'file': 'Q', 'width': 64,
+                                                                                  'height': 48}}}}}
+    cx.V4L_SYSFS, cx.DEV, cx.Trace = sysfs, dev, FakeTrace
+    try:
+        got, why, _ = core.Runner(core.Env(b), td).call('camx.client_status', {})
+        if got != 'skip' and 'no CamX request manager' not in why:
+            bad.append('camx.client_status without the node: got %s %s' % (got, why[:120]))
+        open(os.path.join(sysfs, 'video3', 'name'), 'w').write('cam-req-mgr\n')
+        for mode, want, word in (('err', 'pass', 'writes a JPEG'),
+                                 ('zero', 'fail', 'exited 0 with the request manager busy'),
+                                 ('img', 'fail', 'wrote 1 images'),
+                                 ('nofree', 'partial', 'next run fails'),
+                                 ('imgerr', 'fail', 'wrote 1 images'),
+                                 ('crash', 'fail', 'crashed (signal 11)'),
+                                 ('other', 'partial', 'does not show the refused open'),
+                                 ('perm', 'partial', 'does not show the refused open'),
+                                 ('other1', 'partial', 'does not show the refused open'),
+                                 ('m1', 'pass', 'client rc 255')):
+            open(flag, 'w').write(mode)
+            if os.path.exists(cnt):
+                os.unlink(cnt)
+            FakeTrace.log = [FW_GOOD] * 2
+            got, why, _ = core.Runner(core.Env(b), td).call('camx.client_status', {})
+            if got != want or word not in why:
+                bad.append('camx.client_status %s: got %s %s, want %s' % (mode, got, why[:160], want))
+            if os.listdir(cwd):
+                bad.append('camx.client_status %s left %s' % (mode, os.listdir(cwd)))
+        os.unlink(os.path.join(dev, 'video3'))
+        os.makedirs(os.path.join(dev, 'video3'))
+        got, why, _ = core.Runner(core.Env(b), td).call('camx.client_status', {})
+        if got != 'fail' or 'cannot open' not in why:
+            bad.append('camx.client_status unopenable node: got %s %s' % (got, why[:120]))
+    finally:
+        cx.V4L_SYSFS, cx.DEV, cx.Trace = old
+    return bad
 
 
 def check_camx_client_kill(cx, td):

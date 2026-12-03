@@ -719,6 +719,9 @@ requirements:
     title: "CamX Chromatix chipset support"
     test: platform.no_interface
     args: {feature: CamX Chromatix chipset support, interface: 'a tuning deliverable: release review verifies it, a device test cannot'}
+  QCA-108:
+    title: "CamX test client fails a session the driver refused"
+    test: camx.client_status
   QPL-001:
     title: "Remote processors running"
     test: platform.remoteproc

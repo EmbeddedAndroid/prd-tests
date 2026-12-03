@@ -1316,6 +1316,68 @@ def t_client_kill(env, runs=10, stream='stream', command='snapshot', after=10):
     return 'pass', what, meas
 
 
+V4L_SYSFS = '/sys/class/video4linux'
+DEV = '/dev'
+
+
+def req_mgr_nodes():
+    """Video nodes of the CamX request manager, which allows one open at a time."""
+    return [os.path.join(DEV, os.path.basename(os.path.dirname(p)))
+            for p in sorted(glob.glob(os.path.join(V4L_SYSFS, 'video*', 'name')))
+            if read(p).strip() == 'cam-req-mgr']
+
+
+@test('camx.client_status')
+def t_client_status(env, command='snapshot'):
+    """CamX test client exit status: with the request manager busy the client exits non-zero and writes no image; with it free the same command writes its JPEG
+
+    The test holds the request manager video node open (the driver
+    allows one open, so the client's own open fails) while the client
+    runs the command. A client that exits 0 there reports a session
+    that never ran as a success, and every requirement measured through
+    it reads a lost session as an empty result. Fails on a crash (exit
+    by signal) too; partial when the client log does not show the
+    refused open, as then the busy path was not what stopped it."""
+    need(env, 'CamX client exit status')
+    client(env)
+    cmd = command_cfg(env, command)
+    nodes = req_mgr_nodes()
+    if not nodes:
+        raise Missing('no CamX request manager video node (cam-req-mgr in %s)' % V4L_SYSFS, hw='camx')
+    try:
+        fd = os.open(nodes[0], os.O_RDWR | os.O_CLOEXEC)
+    except OSError as e:
+        return 'fail', 'cannot open %s to hold it: %s (another process holds it?)' % (nodes[0], e)
+    try:
+        run = run_client(env, command, trace=False)
+    finally:
+        os.close(fd)
+    run.cleanup()
+    imgs = [f for f in run.files if any(fnmatch.fnmatch(os.path.basename(f), cmd.get(k, d)) for k, d in (
+        ('jpeg', '*.jpg'), ('yuv', '*.yuv'), ('raw', '*.raw')))]
+    meas = dict(run.meas(), images=len(imgs))
+    what = '%s held open: client rc %d after %.1f s' % (nodes[0], run.rc, run.seconds)
+    prob = []
+    if run.hung:
+        prob.append('the client hung with the request manager busy (%s)' % run.problems()[0])
+    elif run.rc == 0:
+        prob.append('the client exited 0 with the request manager busy')
+    elif 128 < run.rc < 128 + signal.NSIG:
+        prob.append('the client crashed (signal %d) with the request manager busy' % (run.rc - 128))
+    if imgs:
+        prob.append('the client wrote %d images with the request manager busy' % len(imgs))
+    if prob:
+        return 'fail', '%s: %s' % (what, '; '.join(prob)), meas
+    if not re.search(r'Open failed for Device ' + re.escape(nodes[0]) + r'\b.*already in progress', run.log):
+        return 'partial', '%s, but the client log does not show the refused open of %s: %s' % (
+            what, nodes[0], tail(run.log)), meas
+    p, _, _, _ = isp(env, command, ('jpeg',), trace=False)
+    meas['recovered'] = not p
+    if p:
+        return 'partial', '%s, a clean error; with the node free the next run fails: %s' % (what, '; '.join(p)), meas
+    return 'pass', '%s, a clean error; with the node free the next run writes a JPEG' % what, meas
+
+
 @test('camx.first_frame')
 def t_first_frame(env, command='snapshot'):
     """CamX ISP first frame after a power up: a snapshot through the offline (ICP) pipeline completes with a clean firmware log
