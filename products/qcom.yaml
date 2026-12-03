@@ -477,17 +477,17 @@ requirements:
     test: camx.video_encode
     args: {command: video-4k-enc, codec: HEVC}
   QCA-047:
-    title: "CamX noise reduction controls (NR, MCTF, MFNR, MMF)"
+    title: "CamX video noise reduction"
     test: platform.no_interface
-    args: {feature: CamX noise reduction controls, interface: the CamX test client sets no noise reduction mode or MCTF switch and reads back nothing that shows MFNR or MMF ran}
+    args: {feature: CamX video noise reduction, interface: the CamX test client sets no noise reduction mode on a video stream and reads back nothing that shows the video noise reduction ran}
   QCA-048:
     title: "CamX face detection results"
     test: platform.no_interface
     args: {feature: CamX face detection, interface: the CamX test client can ask for face detection but prints no face results}
   QCA-049:
-    title: "CamX super resolution (still and video)"
+    title: "CamX still super resolution"
     test: platform.no_interface
-    args: {feature: CamX super resolution, interface: the CamX test client has no super resolution request}
+    args: {feature: CamX still super resolution, interface: the CamX test client has no super resolution request for a snapshot}
   QCA-050:
     title: "CamX frame rate range change within a session"
     test: platform.no_interface
@@ -521,19 +521,19 @@ requirements:
     test: platform.no_interface
     args: {feature: Camera sensor register access, interface: no device node or CamX test client command reads or writes camera sensor registers from user space}
   QCA-058:
-    title: "CamX 3A on a controlled scene (scene detection, flicker, low light, ADRC, metering, advanced AE and AWB)"
+    title: "CamX auto scene detection on a controlled scene"
     test: camx.hardware
-    args: {feature: CamX scene dependent 3A, hw: camera-scene-rig}
+    args: {feature: CamX auto scene detection, hw: camera-scene-rig}
   QCA-059:
-    title: "CamX HDR on a high dynamic range scene"
+    title: "CamX mixed HDR on a high dynamic range scene"
     test: camx.hardware
-    args: {feature: CamX HDR, hw: camera-scene-rig}
+    args: {feature: CamX mixed HDR, hw: camera-scene-rig}
   QCA-060:
-    title: "CamX lens shading, tintless and distortion correction on test charts"
+    title: "CamX lens shading correction on a flat field chart"
     test: camx.hardware
-    args: {feature: CamX lens shading and distortion correction, hw: camera-chart}
+    args: {feature: CamX lens shading correction, hw: camera-chart}
   QCA-061:
-    title: "CamX image stabilization"
+    title: "CamX image stabilization (preview and video)"
     test: camx.hardware
     args: {feature: CamX image stabilization, hw: camera-motion}
   QCA-062:
@@ -541,33 +541,33 @@ requirements:
     test: camx.hardware
     args: {feature: CamX LED flash, hw: camera-flash}
   QCA-063:
-    title: "CamX autofocus and PDAF"
+    title: "CamX autofocus"
     test: camx.hardware
     args: {feature: CamX autofocus, hw: camera-af-lens}
   QCA-064:
-    title: "CamX IR and RGB-IR cameras, IR LED and IR cut filter"
+    title: "CamX IR cut filter control"
     test: camx.hardware
-    args: {feature: CamX IR cameras, hw: camera-ir}
+    args: {feature: CamX IR cut filter, hw: camera-ir}
   QCA-065:
-    title: "CamX GMSL cameras and CSI virtual channels"
+    title: "CamX GMSL cameras"
     test: camx.hardware
     args: {feature: CamX GMSL cameras, hw: camera-gmsl}
   QCA-066:
-    title: "CamX camera hot plug"
+    title: "CamX camera hot plug on the CSI link"
     test: camx.hardware
-    args: {feature: CamX camera hot plug, hw: camera-hotplug}
+    args: {feature: CamX CSI camera hot plug, hw: camera-hotplug}
   QCA-067:
-    title: "CamX YUV, quad CFA, in-sensor zoom and DCG sensors"
+    title: "CamX YUV output sensors"
     test: camx.hardware
-    args: {feature: CamX sensor types, hw: camera-special-sensor}
+    args: {feature: CamX YUV sensors, hw: camera-special-sensor}
   QCA-068:
-    title: "CamX stitching and logical multi-camera"
+    title: "CamX real time stitching of two cameras"
     test: camx.hardware
-    args: {feature: CamX logical multi-camera, hw: camera-dual-rig}
+    args: {feature: CamX stitching, hw: camera-dual-rig}
   QCA-069:
-    title: "CamX tuning, tools and process deliverables"
+    title: "CamX CHI override API"
     test: platform.no_interface
-    args: {feature: CamX tuning tools and process deliverables, interface: 'not a device runtime feature: release review verifies it, a device test cannot'}
+    args: {feature: CamX CHI override API, interface: 'an OEM SDK interface built into a CamX extension, not a device behaviour: release review verifies it, a device test cannot'}
   QCA-070:
     title: "CamX sessions beyond the driver's per-boot resource slots"
     test: camx.power
@@ -579,6 +579,146 @@ requirements:
     title: "CamX recovery after a killed streaming client"
     test: camx.client_kill
     args: {runs: 10}
+  QCA-073:
+    title: "CamX snapshot noise reduction"
+    test: platform.no_interface
+    args: {feature: CamX snapshot noise reduction, interface: the CamX test client sets no noise reduction mode on a snapshot and reads back nothing that shows it ran}
+  QCA-074:
+    title: "CamX MCTF temporal noise filter"
+    test: platform.no_interface
+    args: {feature: CamX MCTF, interface: the CamX test client has no MCTF switch (CamX override settings only) and reads back nothing that shows MCTF ran}
+  QCA-075:
+    title: "CamX MCTF advanced modes"
+    test: platform.no_interface
+    args: {feature: CamX advanced MCTF, interface: the CamX test client has no MCTF control and reads back nothing that shows an MCTF mode}
+  QCA-076:
+    title: "CamX multi frame noise reduction (MFNR)"
+    test: platform.no_interface
+    args: {feature: CamX MFNR, interface: the CamX test client sets the MFNR frame count but reads back nothing that shows MFNR ran}
+  QCA-077:
+    title: "CamX multi frame merge (MMF)"
+    test: platform.no_interface
+    args: {feature: CamX MMF, interface: the CamX test client can ask for MMF but reads back nothing that shows it ran}
+  QCA-078:
+    title: "CamX video super resolution"
+    test: platform.no_interface
+    args: {feature: CamX video super resolution, interface: the CamX test client has no super resolution request for a video stream}
+  QCA-079:
+    title: "CamX auto flicker detection and correction under 50 and 60 Hz light"
+    test: camx.hardware
+    args: {feature: CamX auto flicker detection, hw: camera-scene-rig}
+  QCA-080:
+    title: "CamX automatic dynamic range compression (ADRC) on a high contrast scene"
+    test: camx.hardware
+    args: {feature: CamX ADRC, hw: camera-scene-rig}
+  QCA-081:
+    title: "CamX low light capture"
+    test: camx.hardware
+    args: {feature: CamX low light, hw: camera-scene-rig}
+  QCA-082:
+    title: "CamX highlight weighted metering (AE with ADRC)"
+    test: camx.hardware
+    args: {feature: CamX highlight weighted metering, hw: camera-scene-rig}
+  QCA-083:
+    title: "CamX advanced AWB under set illuminants"
+    test: camx.hardware
+    args: {feature: CamX advanced AWB, hw: camera-scene-rig}
+  QCA-084:
+    title: "CamX advanced AEC over set light levels"
+    test: camx.hardware
+    args: {feature: CamX advanced AEC, hw: camera-scene-rig}
+  QCA-085:
+    title: "CamX sensor HDR advanced modes on a high dynamic range scene"
+    test: camx.hardware
+    args: {feature: CamX advanced sHDR, hw: camera-scene-rig}
+  QCA-086:
+    title: "CamX tintless correction on a flat field chart"
+    test: camx.hardware
+    args: {feature: CamX tintless, hw: camera-chart}
+  QCA-087:
+    title: "CamX lens distortion correction on a grid chart"
+    test: camx.hardware
+    args: {feature: CamX lens distortion correction, hw: camera-chart}
+  QCA-088:
+    title: "CamX AEC statistics region following the EIS crop"
+    test: camx.hardware
+    args: {feature: CamX AEC stats ROI with EIS, hw: camera-motion}
+  QCA-089:
+    title: "CamX LED flash calibration"
+    test: camx.hardware
+    args: {feature: CamX LED calibration, hw: camera-flash}
+  QCA-090:
+    title: "CamX phase detection autofocus (PDAF)"
+    test: camx.hardware
+    args: {feature: CamX PDAF, hw: camera-af-lens}
+  QCA-091:
+    title: "CamX IR LED control"
+    test: camx.hardware
+    args: {feature: CamX IR LED, hw: camera-ir}
+  QCA-092:
+    title: "CamX IR sensors"
+    test: camx.hardware
+    args: {feature: CamX IR sensors, hw: camera-ir}
+  QCA-093:
+    title: "CamX RGB-IR sensors"
+    test: camx.hardware
+    args: {feature: CamX RGB-IR sensors, hw: camera-ir}
+  QCA-094:
+    title: "CamX lux compensation for the lens f-number and day/night switching"
+    test: camx.hardware
+    args: {feature: CamX day/night switching, hw: camera-ir}
+  QCA-095:
+    title: "CamX CSI virtual channels and data types"
+    test: camx.hardware
+    args: {feature: CamX CSI virtual channels, hw: camera-gmsl}
+  QCA-096:
+    title: "CamX switching between two plug and play cameras"
+    test: camx.hardware
+    args: {feature: CamX plug and play camera switching, hw: camera-hotplug}
+  QCA-097:
+    title: "CamX in-sensor zoom"
+    test: camx.hardware
+    args: {feature: CamX in-sensor zoom, hw: camera-special-sensor}
+  QCA-098:
+    title: "CamX quad CFA (xCFA) sensors"
+    test: camx.hardware
+    args: {feature: CamX xCFA sensors, hw: camera-special-sensor}
+  QCA-099:
+    title: "CamX dual conversion gain (DCG) sensors"
+    test: camx.hardware
+    args: {feature: CamX DCG sensors, hw: camera-special-sensor}
+  QCA-100:
+    title: "CamX YUV callbacks for the logical and physical streams of a logical camera"
+    test: camx.hardware
+    args: {feature: CamX logical camera streams, hw: camera-dual-rig}
+  QCA-101:
+    title: "CamX image quality improvement"
+    test: platform.no_interface
+    args: {feature: CamX IQ improvement, interface: 'tuning work with no device pass criterion named: release review verifies it, a device test cannot'}
+  QCA-102:
+    title: "CamX live tuning"
+    test: platform.no_interface
+    args: {feature: CamX live tuning, interface: 'a host tuning tool talking to the device: a host side test, not a device test'}
+  QCA-103:
+    title: "Camera-less SKU"
+    test: platform.no_interface
+    args: {feature: camera-less SKU, interface: 'a SKU and program item: no device behaviour is named (a boot without camera modules is the candidate once scoped)'}
+  QCA-104:
+    title: "CamX Chromatix tuning data"
+    test: platform.no_interface
+    args: {feature: CamX Chromatix, interface: 'tuning data: release review verifies it, a device test cannot'}
+  QCA-105:
+    title: "Camera tools for Linux"
+    test: platform.no_interface
+    args: {feature: camera tools for Linux, interface: 'host tooling: a host side test, not a device test'}
+  QCA-106:
+    title: "CamX simplified tuning tool"
+    test: platform.no_interface
+    args: {feature: CamX simplified tuning tool, interface: 'host tooling: a host side test, not a device test'}
+  QCA-107:
+    title: "CamX Chromatix chipset support"
+    test: platform.no_interface
+    args: {feature: CamX Chromatix chipset support, interface: 'a tuning deliverable: release review verifies it, a device test cannot'}
   QPL-001:
     title: "Remote processors running"
     test: platform.remoteproc
